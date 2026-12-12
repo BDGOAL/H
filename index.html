@@ -6,18 +6,87 @@ nav{display:flex;gap:6px;overflow:auto;padding:7px 0}nav button{white-space:nowr
 .notice-present{background:#21834b}.notice-absent{background:#171717}.notice-early{background:#f0bd22}.notice-late{background:#ce3333}
 .attendance-notice{display:flex;align-items:baseline;gap:2px;margin-top:6px;font-size:13px;color:#5f4518}.actions .notice-dot{outline:1px solid #fff}
 #adminview .tools{margin-top:8px}#adminview h3{margin-top:22px}
+/* Keep the same workspace controls across screen sizes. */
+:root{--primary:#176b60;--line:#dbe3df;--surface:#fff}
+body{line-height:1.45}
+[hidden]{display:none!important}
+header>div,main{max-width:1120px}
+header>div{display:grid;gap:10px}
+h1{margin:0;font-size:clamp(1.125rem,4vw,1.45rem)}
+h1 .muted{font-size:.68em;font-weight:500}
+nav{padding:0;gap:6px}
+nav button{font-size:.875rem}
+nav button[aria-current="page"]{background:var(--primary);color:white;border-color:var(--primary)}
+.toolbar{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(8rem,auto)}
+.toolbar>*{min-width:0;width:100%}
+.stats{margin:8px 0 0}
+.stat{background:#e8f0ec}
+.stat b{line-height:1.15}
+.statusline{font-size:.875rem}
+.banner{margin:0 0 12px}
+.people{gap:12px}
+.person{grid-template-columns:70px minmax(0,1fr);gap:10px 12px}
+.person-info{padding-right:43px;overflow-wrap:anywhere}
+.name{line-height:1.25;margin-bottom:3px}
+.attendance-notice{padding:5px 7px;background:#fff5df;border-radius:7px}
+.actions{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+.actions button{min-width:0;min-height:46px;white-space:nowrap;touch-action:manipulation}
+.edit-profile{background:#edf4f0;color:#155e54;border-color:transparent}
+#adminview{max-width:780px}
+#adminview h2,#boardhead h2{margin:0 0 10px}
+.admin-panel{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:16px;margin-bottom:12px}
+#adminview .admin-panel h3{margin:0 0 8px}
+.admin-panel label{display:grid;gap:5px}
+.admin-panel select{width:100%;max-width:26rem}
+#adminview .tools{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+#adminview button{min-height:46px}
+#syncnow{background:var(--primary);color:white;border-color:var(--primary)}
+#profileDialog{overscroll-behavior:contain}
+#profileDialog h2{margin:0;font-size:1.2rem}
+.profile-fields{min-width:0;border:1px solid var(--line);border-radius:9px}
+.profile-fields select{margin:0}
+.profile-fields textarea:focus-visible{outline:3px solid #90b9ab}
+#profileDialog .tools{position:sticky;bottom:0;background:#fff;padding:8px 0 0}
+#profileDialog .tools button{flex:1}
+.chip button,.pool h3 input{min-height:44px}
+.pool h3 input{flex:1;min-width:0}
+@media(max-width:720px){
+  header{position:static}
+  header>div,main{padding:12px}
+  nav{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));overflow:visible}
+  nav button{white-space:normal;padding:6px 4px;font-size:.8rem;line-height:1.2}
+  .toolbar{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+  #session{grid-column:1/-1}
+  input,select,textarea{font-size:16px}
+  .people,.board,.pool.unassigned .poolpeople{grid-template-columns:minmax(0,1fr)}
+  .pool{min-height:0;padding:12px}
+  .chip{padding:7px;gap:8px;cursor:auto}
+  .chip img{width:36px;height:42px}
+  .chip button{min-width:52px}
+  .boardsummary{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px}
+  .boardsummary .stat{min-width:0;padding:6px 2px;font-size:.7rem}
+  #profileDialog{margin:auto auto 0;width:100%;max-width:none;border-radius:16px 16px 0 0;padding:16px 16px max(12px,env(safe-area-inset-bottom))}
+}
+@media(max-width:360px){
+  header>div,main{padding:9px}
+  .person{grid-template-columns:54px minmax(0,1fr);padding:9px;gap:8px}
+  .photo{width:54px;height:66px}
+  .actions{gap:4px}
+  .actions button{font-size:.8rem;padding-inline:2px}
+  .stat{padding-inline:3px}
+}
 </style>
-<header><div><h1>H Infinity ∞ <span class="muted">Cohort 02 / 點名</span></h1><nav id="tabs" aria-label="工作台"></nav><div id="attendancecontrols"><div class="toolbar"><select id="session" aria-label="活動場次"></select><input id="search" placeholder="搜尋姓名、稱呼、組別" aria-label="搜尋參加者"><select id="filter" aria-label="出席篩選"><option value="all">全部</option><option value="pending">未點名</option><option value="present">已到場</option><option value="absent">缺席</option><option value="exceptions">預先通知</option></select></div><div class="stats" id="stats"></div></div><div class="statusline"><small id="save"></small><small id="syncstatus"></small><small id="photostatus"></small></div></div></header><main><section id="attendanceview"><div class="banner">預先通知 ≠ 實際出席。所有人初始為未點名；到場後才記錄。</div><div id="list"></div></section><section id="boardview" hidden><div id="boardhead"></div><div class="boardtools"><input id="boardsearch" placeholder="搜尋姓名／稱呼／原組別"></div><div id="board" class="board"></div></section><section id="adminview" hidden aria-labelledby="adminTitle">
+<header><div><h1>H Infinity ∞ <span class="muted">Cohort 02</span></h1><nav id="tabs" aria-label="工作台"></nav><div id="attendancecontrols"><div class="toolbar"><select id="session" aria-label="活動場次"></select><input id="search" placeholder="搜尋姓名、稱呼、組別" aria-label="搜尋參加者"><select id="filter" aria-label="出席篩選"><option value="all">全部</option><option value="pending">未點名</option><option value="present">已到場</option><option value="absent">缺席</option><option value="exceptions">預先通知</option></select></div><div class="stats" id="stats"></div></div><div class="statusline"><small id="save"></small><small id="syncstatus"></small><small id="photostatus"></small></div></div></header><main><section id="attendanceview"><div class="banner">色點表示預先通知。請按實際情況點名。</div><div id="list"></div></section><section id="boardview" hidden><div id="boardhead"></div><div class="boardtools"><input id="boardsearch" placeholder="搜尋姓名／稱呼／原組別"></div><div id="board" class="board"></div></section><section id="adminview" hidden aria-labelledby="adminTitle">
 <h2 id="adminTitle">管理及設定</h2>
-<h3>點名紀錄</h3>
+<section class="admin-panel"><h3>點名紀錄</h3>
 <label>活動場次 <select id="adminSession"></select></label>
 <div class="tools"><button id="export">匯出本場 CSV</button><button id="backup">備份全部 JSON</button><button id="restore">匯入備份</button><button id="undo">復原上次</button></div>
-<h3>Notion 同步及相片</h3>
+</section><section class="admin-panel"><h3>Notion 同步及相片</h3>
 <div class="tools"><button id="syncnow">同步至 Notion</button><button id="profileexport">匯出待同步資料</button><button id="photopack">匯入相片檔案</button><button id="portable">匯出內嵌相片 HTML</button></div>
-<h3>分組紀錄</h3>
+</section><section class="admin-panel"><h3>分組紀錄</h3>
 <label>分組工作台 <select id="adminBoard"></select></label>
 <div class="tools"><button id="boardexport">匯出本場分組 CSV</button><button id="boardreset">重設本場分組</button></div>
-</section><footer>僅供獲授權工作人員使用。點名及分組存在此瀏覽器，並非跨裝置即時同步。同步需本機 Notion bridge。請勿公開分享含相片的檔案。</footer></main><input type="file" id="photoimport" accept="image/*" multiple hidden><dialog id="moveDialog"><form method="dialog"><h3 id="moveName"></h3><label for="moveTarget">移至</label><select id="moveTarget"></select><div class="tools"><button value="cancel">取消</button><button type="button" id="moveConfirm" class="active">確認移動</button></div></form></dialog><dialog id="photoDialog"><form method="dialog"><h3 id="photoName"></h3><img id="bigPhoto" class="modalphoto" alt="參加者相片"><button>關閉</button></form></dialog><dialog id="profileDialog" aria-labelledby="profileTitle">
+</section></section><footer>僅供獲授權工作人員使用。點名及分組存在此瀏覽器，並非跨裝置即時同步。同步需本機 Notion bridge。請勿公開分享含相片的檔案。</footer></main><input type="file" id="photoimport" accept="image/*" multiple hidden><dialog id="moveDialog"><form method="dialog"><h3 id="moveName"></h3><label for="moveTarget">移至</label><select id="moveTarget"></select><div class="tools"><button value="cancel">取消</button><button type="button" id="moveConfirm" class="active">確認移動</button></div></form></dialog><dialog id="photoDialog"><form method="dialog"><h3 id="photoName"></h3><img id="bigPhoto" class="modalphoto" alt="參加者相片"><button>關閉</button></form></dialog><dialog id="profileDialog" aria-labelledby="profileTitle">
 <form id="profileForm">
 <h2 id="profileTitle">編輯參加者資料</h2>
 <fieldset class="profile-fields"><legend>個人資料</legend>
@@ -215,7 +284,12 @@ function setTab(t){
   $('attendancecontrols').hidden=t!=='attendance';
   $('adminview').hidden=t!=='admin';
   $('boardview').hidden=t==='attendance'||t==='admin';
-  $('tabs').querySelectorAll('button').forEach(b=>b.classList.toggle('active',b.dataset.tab===t));
+  $('tabs').querySelectorAll('button').forEach(button=>{
+    const selected=button.dataset.tab===t;
+    button.classList.toggle('active',selected);
+    if(selected)button.setAttribute('aria-current','page');
+    else button.removeAttribute('aria-current');
+  });
   if(t==='attendance')render();
   else if(t==='admin'){
     $('adminSession').value=String(sid);
