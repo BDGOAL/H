@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Local-only Notion bridge for H Infinity. Uses Python standard library only."""
+from threading import Lock
 import argparse, ast, base64, getpass, json, os, re, sys, urllib.request, urllib.error, webbrowser
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -22,9 +23,7 @@ def api(method,path,body=None):
     try:
         with urllib.request.urlopen(req,timeout=35) as res: return json.load(res)
     except urllib.error.HTTPError as e:
-        try: msg=json.loads(e.read()).get('message','')
-        except Exception: msg=''
-        raise RuntimeError(f'Notion HTTP {e.code}: {msg}') from None
+        raise RuntimeError(f'Notion HTTP {e.code}') from None
 
 def children(page):
     out=[]; cursor=''
@@ -36,33 +35,150 @@ def children(page):
 def plain(block):
     return ''.join(x.get('plain_text',x.get('text',{}).get('content','')) for x in block.get(block.get('type',''),{}).get('rich_text',[]))
 def normalized(s): return s.replace('｜','|').strip()
+PROFILE_PREFIXES = {
+    'fullName': '中文姓名：',
+    'englishName': 'English Name：',
+    'alias': '稱呼（現場核實）：',
+    'gender': '性別（現場核實）：',
+}
+def section(blocks, names):
+    headings = [
+        (i, normalized(plain(block))) for i, block in enumerate(blocks)
+        if normalized(plain(block)).startswith('Participant Onboarding|')
+    ]
+    matches = [i for i, title in headings if title.split('|', 1)[1] in names]
+    if len(matches) != 1:
+        return None
+    start = matches[0]
+    end = next((i for i, _ in headings if i > start), len(blocks))
+    return blocks[start:end]
+
+def paragraph(text):
+    return {'rich_text': [{'type': 'text', 'text': {'content': text}}]}
+
 def sync_one(item):
-    name=item.get('name','');alias=item.get('alias','');page=item.get('pageId','')
-    if not isinstance(alias,str) or len(alias)>100 or name not in MEMBERS or MEMBERS[name]!=page:
-        raise ValueError('Invalid member or alias')
-    blocks=children(page)
-    target='Participant Onboarding|'+name
-    start=next((i for i,b in enumerate(blocks) if normalized(plain(b))==target),None)
-    if start is None: raise RuntimeError('Onboarding section not found; no change made')
-    end=next((i for i in range(start+1,len(blocks)) if normalized(plain(blocks[i])).startswith('Participant Onboarding|')),len(blocks))
-    prefix='稱呼（現場核實）：'
-    existing=[b for b in blocks[start+1:end] if plain(b).startswith(prefix)]
-    if len(existing)>1: raise RuntimeError('Duplicate alias blocks; review manually')
-    rich=[{'type':'text','text':{'content':prefix+(alias or '未提供')}}]
-    if existing:
-        b=existing[0]
-        if b['type']!='paragraph': raise RuntimeError('Existing alias block is not a paragraph')
-        api('PATCH','/blocks/'+b['id'],{'paragraph':{'rich_text':rich}})
+    name = item.get('name')
+    page = item.get('pageId')
+    if not isinstance(name, str) or MEMBERS.get(name) != page or not page:
+        raise ValueError('Invalid member')
+    if 'session' in item:
+        return sync_attendance(item, name)
+    fields = item.get('fields', {'alias': item.get('alias')})
+    if not isinstance(fields, dict) or not fields or any(
+        key not in PROFILE_PREFIXES or not isinstance(value, str)
+        or len(value) > 100 or '\n' in value or '\r' in value
+        for key, value in fields.items()
+    ):
+        raise ValueError('Invalid profile fields')
+    blocks = section(children(page), {name})
+    if blocks is None:
+        raise RuntimeError('找不到唯一的個人 Onboarding 紀錄')
+    changes = []
+    for key, value in fields.items():
+        prefix = PROFILE_PREFIXES[key]
+        # Match the colon variants already used by Notion.
+        variants = (prefix, prefix.replace('：', ':'))
+        matches = [block for block in blocks[1:] if plain(block).startswith(variants)]
+        if len(matches) > 1 or (matches and matches[0]['type'] != 'paragraph'):
+            raise RuntimeError('個人欄位有重複或格式不符')
+        if not matches and key in {'fullName', 'englishName'}:
+            raise RuntimeError('找不到現有的姓名欄位')
+        changes.append((matches[0] if matches else None, prefix + (value or '未提供')))
+    anchor = next(
+        (block for block in blocks[1:] if plain(block).startswith('Onboarding Member ID:')),
+        blocks[0],
+    )
+    for block, text in changes:
+        if block and plain(block) != text:
+            api('PATCH', '/blocks/' + block['id'], {'paragraph': paragraph(text)})
+        elif block is None:
+            api('PATCH', f'/blocks/{page}/children', {
+                'after': anchor['id'],
+                'children': [{'object': 'block', 'type': 'paragraph', 'paragraph': paragraph(text)}],
+            })
+    verified = section(children(page), {name})
+    values = [plain(block) for block in verified[1:]] if verified else []
+    if any(values.count(text) != 1 for _, text in changes):
+        raise RuntimeError('Notion 讀回核對失敗')
+    result = {'name': name, 'ok': True}
+    if 'fields' not in item:
+        result['alias'] = fields['alias']
+    return result
+
+ICEBREAK = '3e09c8b2-debf-8094-aa7f-e6f63c9fc554'
+BOOTCAMP = '3e09c8b2-debf-807b-840b-d388f9fa7aef'
+ATTENDANCE_SESSIONS = [
+    (ICEBREAK, '13 Dec 2026|Icebreak Day 1'),
+    (ICEBREAK, '19 Dec 2026 AM|Icebreak Day 2'),
+    (ICEBREAK, '19 Dec 2026 PM|Icebreak Day 2'),
+    (ICEBREAK, '2 Jan 2027|Icebreak Day 3'),
+    (BOOTCAMP, '8 Jan 2027|Bootcamp Day 1'),
+    (BOOTCAMP, '9 Jan 2027|Bootcamp Day 2'),
+    (BOOTCAMP, '10 Jan 2027|Bootcamp Day 3'),
+]
+ATTENDANCE_STATUS = {
+    'pending': '未點名', 'present': '到場', 'late': '遲到',
+    'early': '早退', 'both': '遲到及早退', 'absent': '缺席',
+}
+
+def sync_attendance(item, name):
+    session, fields = item['session'], item.get('fields')
+    if type(session) is not int or not 0 <= session < len(ATTENDANCE_SESSIONS):
+        raise ValueError('Invalid attendance session')
+    if not isinstance(fields, dict) or set(fields) != {'status', 'in', 'out', 'note'}:
+        raise ValueError('Invalid attendance fields')
+    if any(not isinstance(value, str) for value in fields.values()):
+        raise ValueError('Invalid attendance values')
+    if fields['status'] not in ATTENDANCE_STATUS or len(fields['note']) > 1500 or any(
+        fields[key] and not re.fullmatch(r'(?:[01][0-9]|2[0-3]):[0-5][0-9]', fields[key])
+        for key in ('in', 'out')
+    ):
+        raise ValueError('Invalid attendance values')
+    page, label = ATTENDANCE_SESSIONS[session]
+    toggles = [
+        block for block in children(page)
+        if block.get('type') in {'toggle', 'heading_3'} and block.get('has_children')
+        and normalized(plain(block)).split('（', 1)[0] == label
+    ]
+    if len(toggles) != 1:
+        raise RuntimeError('找不到唯一的 Notion 點名場次')
+    target = toggles[0]['id']
+    rows = children(target)
+    checks = [
+        block for block in rows if block.get('type') == 'to_do'
+        and (plain(block) == name or plain(block).startswith(name + ' · '))
+    ]
+    prefix = f'實際出席｜{name}｜'
+    records = [block for block in rows if plain(block).startswith(prefix)]
+    if len(checks) > 1 or len(records) > 1 or any(b['type'] != 'paragraph' for b in records):
+        raise RuntimeError('Notion 點名紀錄有重複或格式不符')
+    text = (prefix + ATTENDANCE_STATUS[fields['status']]
+            + f"｜到場：{fields['in'] or '—'}｜離場：{fields['out'] or '—'}")
+    if fields['note']:
+        text += '\n備註／更正：' + fields['note']
+    if records:
+        if plain(records[0]) != text:
+            api('PATCH', '/blocks/' + records[0]['id'], {'paragraph': paragraph(text)})
     else:
-        anchor=next((b for b in blocks[start+1:end] if plain(b).startswith('Onboarding Member ID:')),blocks[start])
-        api('PATCH',f'/blocks/{page}/children',{'after':anchor['id'],'children':[{'object':'block','type':'paragraph','paragraph':{'rich_text':rich}}]})
-    # Read back before claiming success.
-    verified=children(page)
-    idx=next((i for i,b in enumerate(verified) if normalized(plain(b))==target),None)
-    if idx is None: raise RuntimeError('Read-back section missing')
-    stop=next((i for i in range(idx+1,len(verified)) if normalized(plain(verified[i])).startswith('Participant Onboarding|')),len(verified))
-    if not any(plain(b)==prefix+(alias or '未提供') for b in verified[idx+1:stop]): raise RuntimeError('Read-back verification failed')
-    return {'name':name,'alias':alias,'ok':True}
+        body = {'children': [{'object': 'block', 'type': 'paragraph', 'paragraph': paragraph(text)}]}
+        if checks:
+            body['after'] = checks[0]['id']
+        api('PATCH', f'/blocks/{target}/children', body)
+    checked = fields['status'] not in {'pending', 'absent'}
+    if checks and checks[0]['to_do']['checked'] != checked:
+        api('PATCH', '/blocks/' + checks[0]['id'], {'to_do': {'checked': checked}})
+    readback = children(target)
+    verified = [block for block in readback if plain(block).startswith(prefix)]
+    if len(verified) != 1 or plain(verified[0]) != text:
+        raise RuntimeError('Notion 出席詳情讀回核對失敗')
+    if checks and not any(
+        block['id'] == checks[0]['id'] and block.get('to_do', {}).get('checked') == checked
+        for block in readback
+    ):
+        raise RuntimeError('Notion 點名狀態讀回核對失敗')
+    return {'name': name, 'session': session, 'ok': True}
+
+SYNC_LOCK = Lock()
 
 def photo_one(name,blockid):
     b=api('GET','/blocks/'+blockid)
@@ -113,13 +229,17 @@ class Handler(BaseHTTPRequestHandler):
         if self.headers.get('Origin') not in expected or self.headers.get('Content-Type','').split(';')[0]!='application/json': return self.respond(403,b'Forbidden','text/plain')
         try:
             size=int(self.headers.get('Content-Length','0'))
-            if not 0<size<20000: raise ValueError('Invalid request size')
+            if not 0 < size <= 2_000_000: raise ValueError('Invalid request size')
             payload=json.loads(self.rfile.read(size));items=payload.get('items',[])
-            if not isinstance(items,list) or len(items)>27: raise ValueError('Invalid items')
+            if not isinstance(items, list) or len(items) > 216 or not all(isinstance(item, dict) for item in items): raise ValueError('Invalid items')
             results=[]
-            for i in items:
-                try: results.append(sync_one(i))
-                except Exception as e:results.append({'name':i.get('name',''),'alias':i.get('alias',''),'ok':False,'error':str(e)})
+            with SYNC_LOCK:
+                for item in items:
+                    try:
+                        results.append(sync_one(item))
+                    except (ValueError, RuntimeError, urllib.error.URLError) as error:
+                        results.append({'name': item.get('name'), 'session': item.get('session'),
+                                        'ok': False, 'error': str(error)})
             self.respond(200,json.dumps({'results':results},ensure_ascii=False).encode(),'application/json; charset=utf-8')
         except Exception as e:self.respond(400,json.dumps({'error':str(e)}).encode(),'application/json')
     def log_message(self,fmt,*args): print('Local request:',fmt%args)
