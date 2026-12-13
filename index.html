@@ -75,14 +75,18 @@ nav button[aria-current="page"]{background:var(--primary);color:white;border-col
   .actions button{font-size:.8rem;padding-inline:2px}
   .stat{padding-inline:3px}
 }
-.distribution-check{grid-column:1/-1;display:flex;align-items:center;gap:9px;width:fit-content;min-height:44px;padding:0 9px;color:#354e48;font-size:.875rem;cursor:pointer}
-.distribution-check input{appearance:auto;flex:none;width:18px;height:18px;min-height:0;margin:0;padding:0;accent-color:#176b60}
+.deposit-check{grid-column:1/-1;display:flex;align-items:center;gap:9px;width:fit-content;min-height:44px;padding:0 9px;color:#354e48;font-size:.875rem;cursor:pointer}
+.deposit-check input{appearance:auto;flex:none;width:18px;height:18px;min-height:0;margin:0;padding:0;accent-color:#176b60}
 </style>
 <header><div><h1>H Infinity ∞ <span class="muted">Cohort 02</span></h1><nav id="tabs" aria-label="工作台"></nav><div id="attendancecontrols"><div class="toolbar"><select id="session" aria-label="活動場次"></select><input id="search" placeholder="搜尋姓名、稱呼、組別" aria-label="搜尋參加者"><select id="filter" aria-label="出席篩選"><option value="all">全部</option><option value="pending">未點名</option><option value="present">已到場</option><option value="absent">缺席</option><option value="exceptions">預先通知</option></select></div><div class="stats" id="stats"></div></div><div class="statusline"><small id="save"></small><small id="syncstatus"></small><small id="photostatus"></small></div></div></header><main><section id="attendanceview"><div class="banner">色點表示預先通知。請按實際情況點名。</div><div id="list"></div></section><section id="boardview" hidden><div id="boardhead"></div><div class="boardtools"><input id="boardsearch" placeholder="搜尋姓名／稱呼／原組別"></div><div id="board" class="board"></div></section><section id="adminview" hidden aria-labelledby="adminTitle">
 <h2 id="adminTitle">管理及設定</h2>
 <section class="admin-panel"><h3>點名紀錄</h3>
 <label>活動場次 <select id="adminSession"></select></label>
 <div class="tools"><button id="export">匯出本場 CSV</button><button id="backup">備份全部 JSON</button><button id="restore">匯入備份</button><button id="undo">復原上次</button></div>
+</section><section class="admin-panel"><h3>現場收按金</h3>
+<div class="tools"><button id="depositImport">匯入現場收款名單</button></div>
+<input type="file" id="depositFile" accept=".json,application/json" hidden>
+<p class="muted" id="depositSummary" role="status"></p>
 </section><section class="admin-panel"><h3>Notion 同步及相片</h3>
 <div class="tools"><button id="syncnow">同步至 Notion</button><button id="profileexport">匯出待同步資料</button><button id="photopack">匯入相片檔案</button><button id="portable">匯出內嵌相片 HTML</button></div>
 </section><section class="admin-panel"><h3>分組紀錄</h3>
@@ -154,33 +158,36 @@ function noticeDot(kind){
   return kind?`<span class="notice-dot notice-${kind}" aria-hidden="true"></span>`:'';
 }
 const $=id=>document.getElementById(id),key='hinfinity-attendance-v1';let state={records:{},profiles:{}},history=[];try{const s=JSON.parse(localStorage.getItem(key));if(s&&s.records&&s.profiles)state=s}catch{}let sid=0;const roster=groups.flatMap(([g,ps])=>ps.map(p=>({g,n:p[0],en:p[1],alias:p[2]})));const statuses={pending:'未點名',present:'到場',late:'遲到',early:'早退',both:'遲到及早退',absent:'缺席'};
-function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}function save(){try{localStorage.setItem(key,JSON.stringify(state));$('save').textContent='✓ 已儲存在此瀏覽器'; if(typeof refreshMeta==='function')refreshMeta()}catch{$('save').textContent='⚠ 無法本機儲存，請立即匯出備份'}}function rec(n){return state.records[sid]?.[n]||{status:'pending',in:'',out:'',note:''}}function setrec(n,patch){let old=rec(n);history.push([sid,n,{...old}]);(state.records[sid]??={})[n]={...old,...patch,syncPending:true,synced:false};save();render()}function setDistributed(name,distributed){
-  const previous=rec(name);
-  if(Boolean(previous.distributed)===distributed)return;
-  history.push([sid,name,Boolean(previous.distributed),'distribution']);
-  (state.records[sid]??={})[name]={...previous,distributed};
+function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}function save(){try{localStorage.setItem(key,JSON.stringify(state));$('save').textContent='✓ 已儲存在此瀏覽器'; if(typeof refreshMeta==='function')refreshMeta()}catch{$('save').textContent='⚠ 無法本機儲存，請立即匯出備份'}}function rec(n){return state.records[sid]?.[n]||{status:'pending',in:'',out:'',note:''}}function setrec(n,patch){let old=rec(n);history.push([sid,n,{...old}]);(state.records[sid]??={})[n]={...old,...patch,syncPending:true,synced:false};save();render()}function collectsDeposit(name){
+  return Array.isArray(state.cashDepositRoster)&&state.cashDepositRoster.includes(name);
+}
+function depositReceived(name){
+  return state.cashDeposits?.[name]===true;
+}
+function setDepositReceived(name,received){
+  if(!collectsDeposit(name)||depositReceived(name)===received)return;
+  history.push([sid,name,depositReceived(name),'deposit']);
+  (state.cashDeposits??={})[name]=received;
   save();
 }
 function now(){return new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Hong_Kong',hour:'2-digit',minute:'2-digit',hour12:false}).format(new Date())}function mark(n,status){let r=rec(n);setrec(n,{status,in:status==='absent'||status==='pending'?'':r.in||now(),out:status==='early'||status==='both'?r.out||now():''})}function render(){let q=$('search').value.trim().toLowerCase(),f=$('filter').value;let all=roster.map(p=>rec(p.n).status),arr=all.filter(x=>['present','late','early','both'].includes(x)).length,abs=all.filter(x=>x==='absent').length,pen=all.filter(x=>x==='pending').length;$('stats').innerHTML=[[27,'總人數'],[arr,'曾到場'],[abs,'缺席'],[pen,'未點名']].map(([n,l])=>`<div class="stat"><b>${n}</b>${l}</div>`).join('');$('list').innerHTML=groups.map(([g,ps],gi)=>{let rows=ps.filter(([n,en,a])=>{let r=rec(n),p=state.profiles[n]||{};return `${g} ${n} ${en} ${a} ${p.alias||''} ${p.fullName||''} ${p.englishName||''}`.toLowerCase().includes(q)&&(f==='all'||f==='exceptions'&&!!exceptions[sid][n]||f==='present'&&['present','late','early','both'].includes(r.status)||f===r.status)});if(!rows.length)return '';let done=ps.filter(p=>rec(p[0]).status!=='pending').length;return `<section class="group"><h2><span>${gi<8?String(gi+1).padStart(2,'0')+' · ':''}${esc(g)}</span><small>${done}/${ps.length} 已點名</small></h2><div class="people">${rows.map(([n,en,a])=>{let r=rec(n),p=state.profiles[n]||{},id=roster.findIndex(x=>x.n===n),name=displayName(roster[id]),img=p.photo||embeddedPhotos[n]||photoLinks[n];
 const notice=exceptions[sid][n]||'', kind=noticeKind(notice);
-return `<article class="person ${r.status!=='pending'?'checked':''}" data-id="${id}"><div><img class="photo" alt="${esc(n)} 相片" src="${esc(img)}" loading="lazy" onerror="this.hidden=true;this.nextElementSibling.hidden=false;this.style.display='none'"><div class="photo placeholder" hidden style="display:none" data-fallback>${esc(n.slice(0,2))}</div></div><div class="person-info"><div class="name">${esc(name)}${(p.alias??a)&& (p.alias??a)!==name?`（${esc(p.alias??a)}）`:''}</div><div class="muted">${esc(p.englishName??en)}</div><small>${esc(g)} · 性別：${esc(p.gender||'未提供')}</small>${notice?`<div class="attendance-notice">${noticeDot(kind)}<span>預先通知：${esc(notice)}</span></div>`:''}</div><button class="edit-profile" data-edit aria-label="編輯 ${esc(name)} 的資料" title="編輯資料">✎</button><div class="actions">${[['present','到場'],['late','遲到'],['early','早退'],['absent','缺席']].map(([s,l])=>`<button data-mark="${s}" class="${r.status===s?s==='absent'?'off':s==='present'?'on':'partial':''}"${kind===s?` title="${esc(notice)}" aria-label="${l}，預先通知：${esc(notice)}"`:''}>${kind===s?noticeDot(kind):''}${l}</button>`).join('')}</div><label class="distribution-check"><input type="checkbox" data-distributed ${r.distributed?'checked':''} aria-label="${esc(name)} 已派發">已派發</label></article>`}).join('')}</div></section>`}).join('')||'<p>沒有符合條件的參加者。</p>';document.querySelectorAll('img.photo').forEach(i=>{i.addEventListener('error',()=>{i.style.display='none';i.nextElementSibling.style.display='grid'});if(i.complete&&!i.naturalWidth){i.style.display='none';i.nextElementSibling.style.display='grid'}})}
+return `<article class="person ${r.status!=='pending'?'checked':''}" data-id="${id}"><div><img class="photo" alt="${esc(n)} 相片" src="${esc(img)}" loading="lazy" onerror="this.hidden=true;this.nextElementSibling.hidden=false;this.style.display='none'"><div class="photo placeholder" hidden style="display:none" data-fallback>${esc(n.slice(0,2))}</div></div><div class="person-info"><div class="name">${esc(name)}${(p.alias??a)&& (p.alias??a)!==name?`（${esc(p.alias??a)}）`:''}</div><div class="muted">${esc(p.englishName??en)}</div><small>${esc(g)} · 性別：${esc(p.gender||'未提供')}</small>${notice?`<div class="attendance-notice">${noticeDot(kind)}<span>預先通知：${esc(notice)}</span></div>`:''}</div><button class="edit-profile" data-edit aria-label="編輯 ${esc(name)} 的資料" title="編輯資料">✎</button><div class="actions">${[['present','到場'],['late','遲到'],['early','早退'],['absent','缺席']].map(([s,l])=>`<button data-mark="${s}" class="${r.status===s?s==='absent'?'off':s==='present'?'on':'partial':''}"${kind===s?` title="${esc(notice)}" aria-label="${l}，預先通知：${esc(notice)}"`:''}>${kind===s?noticeDot(kind):''}${l}</button>`).join('')}</div>${collectsDeposit(n)?`<label class="deposit-check"><input type="checkbox" data-deposit ${depositReceived(n)?'checked':''} aria-label="${esc(name)} 已收按金">已收按金</label>`:''}</article>`}).join('')}</div></section>`}).join('')||'<p>沒有符合條件的參加者。</p>';document.querySelectorAll('img.photo').forEach(i=>{i.addEventListener('error',()=>{i.style.display='none';i.nextElementSibling.style.display='grid'});if(i.complete&&!i.naturalWidth){i.style.display='none';i.nextElementSibling.style.display='grid'}})}
 $('session').innerHTML=sessions.map((s,i)=>`<option value="${i}">${s}</option>`).join('');$('session').onchange=()=>{sid=+$('session').value;render()};$('search').oninput=render;$('filter').onchange=render;$('list').onclick=e=>{let b=e.target.closest('[data-mark]');if(b)mark(roster[+b.closest('article').dataset.id].n,b.dataset.mark);let edit=e.target.closest('[data-edit]');if(edit)openProfile(roster[+edit.closest('article').dataset.id]);let im=e.target.closest('img.photo');if(im&&im.naturalWidth){$('photoName').textContent=roster[+im.closest('article').dataset.id].n;$('bigPhoto').src=im.src;$('photoDialog').showModal()}};$('list').onchange=event=>{
-  const checkbox=event.target.closest('[data-distributed]');
+  const checkbox=event.target.closest('[data-deposit]');
   if(!checkbox)return;
   const person=roster[Number(checkbox.closest('article').dataset.id)];
-  setDistributed(person.n,checkbox.checked);
+  setDepositReceived(person.n,checkbox.checked);
 };
 $('undo').onclick=()=>{
   const entry=history.pop();
   if(!entry)return;
   const [session,name,previous,kind]=entry;
-  const records=state.records[session]??={};
-  records[name]=kind==='distribution'
-    ?{...records[name],distributed:previous}
-    :{...previous,syncPending:true,synced:false};
+  if(kind==='deposit')(state.cashDeposits??={})[name]=previous;
+  else (state.records[session]??={})[name]={...previous,syncPending:true,synced:false};
   save();
   render();
-};function dl(name,data,type){let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([data],{type}));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)}function csv(v){return '"'+String(v??'').replace(/^[=+@-]/,"'$&").replaceAll('"','""')+'"'}$('export').onclick=()=>{let rows=[['場次','組別','中文姓名','英文姓名','稱呼','出席','到場','離場','預先通知','備註','已派發'],...roster.map(p=>{let r=rec(p.n);return [sessions[sid],p.g,displayName(p),displayEnglish(p),aliasFor(p),statuses[r.status],r.in,r.out,exceptions[sid][p.n]||'',r.note,r.distributed?'是':'否']})];dl('HInfinity-attendance-'+sid+'.csv','\ufeff'+rows.map(r=>r.map(csv).join(',')).join('\r\n'),'text/csv;charset=utf-8')};$('backup').onclick=()=>dl('HInfinity-attendance-backup.json',JSON.stringify(state),'application/json');$('restore').onclick=()=>$('import').click();$('import').onchange=async e=>{try{let v=JSON.parse(await e.target.files[0].text());if(!v.records||!v.profiles)throw Error();if(confirm('匯入會取代本機紀錄，確定？')){state=v;history=[];save();render()}}catch{alert('備份格式不正確')}e.target.value=''};</script><script>
+};function dl(name,data,type){let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([data],{type}));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)}function csv(v){return '"'+String(v??'').replace(/^[=+@-]/,"'$&").replaceAll('"','""')+'"'}$('export').onclick=()=>{let rows=[['場次','組別','中文姓名','英文姓名','稱呼','出席','到場','離場','預先通知','備註','現場按金'],...roster.map(p=>{let r=rec(p.n);return [sessions[sid],p.g,displayName(p),displayEnglish(p),aliasFor(p),statuses[r.status],r.in,r.out,exceptions[sid][p.n]||'',r.note,collectsDeposit(p.n)?(depositReceived(p.n)?'已收':'待收'):'']})];dl('HInfinity-attendance-'+sid+'.csv','\ufeff'+rows.map(r=>r.map(csv).join(',')).join('\r\n'),'text/csv;charset=utf-8')};$('backup').onclick=()=>dl('HInfinity-attendance-backup.json',JSON.stringify(state),'application/json');$('restore').onclick=()=>$('import').click();$('import').onchange=async e=>{try{let v=JSON.parse(await e.target.files[0].text());if(!v.records||!v.profiles)throw Error();if(confirm('匯入會取代本機紀錄，確定？')){state=v;history=[];save();render()}}catch{alert('備份格式不正確')}e.target.value=''};</script><script>
 const committee=['Angus','Alex Kwok','CCC','Elly','Jessie Yeung','John','Kelvin Lo','Maxwell','Oscar'];
 const boardDefs=[{id:'project',label:'往後項目分組',n:9,people:'fellows',desc:'最多 9 組；預設原有 8 個團隊，個人參加者待分配。'}, {id:'fishing',label:'Day 2 · 漁光邨',n:3,people:'all',desc:'3 組 · Fellows + Committee；預先通知缺席者仍可查看及調配。'}, {id:'mystery',label:'Day 2 · 香港謎路',n:4,people:'all',desc:'4 組 · Fellows + Committee；預先通知缺席者仍可查看及調配。'}, {id:'rooms',label:'Bootcamp · 分房',n:9,people:'all',caps:[2,2,4,4,4,4,4,6,6],names:['2 人標準房 1','2 人標準房 2','4 人團體房 1','4 人團體房 2','4 人團體房 3','4 人團體房 4','4 人共融房','6 人團體房 1','6 人團體房 2'],desc:'9 間房 · 36 個床位；不預設性別或房間安排。'}];
 const pageIds=['4009c8b2debf810885c9e1979399b315','4019c8b2debf819a96effeb4a42aa8af','40a9c8b2debf81fe8e4fcc8ef1227065','4039c8b2debf81b4922ad2630d774b4a','4139c8b2debf8106afd2d336bf1c1d22','4099c8b2debf81b28962d697c2f80664','4139c8b2debf812884c1fd29eb60e9c5','4099c8b2debf8173a390d8963917e4b8'];
@@ -195,7 +202,25 @@ function bp(d){return peopleAll.filter(p=>d.people==='all'||p.role==='Fellow')}
 function displayName(p){return (state.profiles[p.n]?.fullName??p.n)||displayEnglish(p)||p.n}
 function displayEnglish(p){return state.profiles[p.n]?.englishName??p.en}
 function aliasFor(p){return p.role==='Committee'?p.alias:state.profiles[p.n]?.alias??p.alias}
+$('depositImport').onclick=()=>$('depositFile').click();
+$('depositFile').onchange=async event=>{
+  const input=event.target;
+  if(!input.files[0])return;
+  try{
+    const data=JSON.parse(await input.files[0].text());
+    if(data.schema!=='hinfinity-cash-deposit-roster-v1'||!Array.isArray(data.names)
+       ||!data.names.every(name=>roster.some(person=>person.n===name)))throw Error();
+    state.cashDepositRoster=[...new Set(data.names)];
+    save();
+    render();
+  }catch{alert('現場收款名單格式不正確。')}
+  finally{input.value=''}
+};
 function refreshMeta(){
+  $('depositSummary').textContent=state.cashDepositRoster
+    ?`已載入 ${state.cashDepositRoster.length} 位現場收款名單。`
+    :'請匯入現場收款名單。名單及收款勾選會儲存在此瀏覽器。';
+
   const pending=pendingItems().length;
   $('syncstatus').textContent=pending?`待同步 Notion · ${pending} 項`:isBridge?'本機 Notion bridge':'離線模式';
   $('syncstatus').className=pending?'syncpending':'muted';
