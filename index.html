@@ -91,7 +91,9 @@ nav button[aria-current="page"]{background:var(--primary);color:white;border-col
 <div class="tools"><button id="syncnow">同步至 Notion</button><button id="profileexport">匯出待同步資料</button><button id="photopack">匯入相片檔案</button><button id="portable">匯出內嵌相片 HTML</button></div>
 </section><section class="admin-panel"><h3>分組紀錄</h3>
 <label>分組工作台 <select id="adminBoard"></select></label>
-<div class="tools"><button id="boardexport">匯出本場分組 CSV</button><button id="boardreset">重設本場分組</button></div>
+<div class="tools"><button id="boardImport">只匯入分組</button><button id="boardexport">匯出本場分組 CSV</button><button id="boardreset">重設本場分組</button></div>
+<input id="boardFile" type="file" accept=".json,application/json" hidden>
+<p id="boardImportStatus" role="status"></p>
 </section></section><footer>僅供獲授權工作人員使用。點名及分組存在此瀏覽器，並非跨裝置即時同步。同步需本機 Notion bridge。請勿公開分享含相片的檔案。</footer></main><input type="file" id="photoimport" accept="image/*" multiple hidden><dialog id="moveDialog"><form method="dialog"><h3 id="moveName"></h3><label for="moveTarget">移至</label><select id="moveTarget"></select><div class="tools"><button value="cancel">取消</button><button type="button" id="moveConfirm" class="active">確認移動</button></div></form></dialog><dialog id="photoDialog"><form method="dialog"><h3 id="photoName"></h3><img id="bigPhoto" class="modalphoto" alt="參加者相片"><button>關閉</button></form></dialog><dialog id="profileDialog" aria-labelledby="profileTitle">
 <form id="profileForm">
 <h2 id="profileTitle">編輯參加者資料</h2>
@@ -197,6 +199,52 @@ const peopleAll=[...roster.map((p,i)=>({...p,id:'f'+i,role:'Fellow'})),...commit
 let activeTab='attendance',moving=null,dragId=null;const isBridge=location.protocol==='http:'&&['localhost','127.0.0.1'].includes(location.hostname);let syncing=false;
 function initBoard(d){let assign={};if(d.id==='project')peopleAll.filter(p=>p.role==='Fellow').forEach(p=>{let i=groups.findIndex(g=>g[0]===p.g);if(i<8)assign[p.id]=i+1});return {assign,names:Array.from({length:d.n},(_,i)=>d.names?.[i]||`第 ${i+1} 組`)}}
 function bs(d){state.boards??={};return state.boards[d.id]??=initBoard(d)}
+function readImportedBoards(data){
+  const source=data?.boards;
+  if(!source||typeof source!=='object'||Array.isArray(source))throw Error('檔案沒有分組紀錄。');
+  const imported={};
+  for(const [id,board] of Object.entries(source)){
+    const def=boardDefs.find(d=>d.id===id);
+    if(!def)throw Error('檔案包含無法識別的分組工作台。');
+    if(!Array.isArray(board?.names)||board.names.length!==def.n
+       ||!board.names.every(name=>typeof name==='string'&&name.trim())
+       ||!board.assign||typeof board.assign!=='object'||Array.isArray(board.assign)){
+      throw Error(def.label+' 的分組格式不正確。');
+    }
+    const validPeople=new Set(bp(def).map(person=>person.id));
+    const counts=Array(def.n).fill(0);
+    const assign={};
+    for(const [person,slot] of Object.entries(board.assign)){
+      if(!validPeople.has(person)||!Number.isInteger(slot)||slot<0||slot>def.n){
+        throw Error(def.label+' 包含無效的分組安排。');
+      }
+      if(slot===0)continue;
+      counts[slot-1]++;
+      if(def.caps&&counts[slot-1]>def.caps[slot-1])throw Error(def.label+' 有房間超出容量。');
+      assign[person]=slot;
+    }
+    imported[id]={names:board.names,assign};
+  }
+  if(!Object.keys(imported).length)throw Error('檔案沒有分組紀錄。');
+  return imported;
+}
+$('boardImport').onclick=()=>$('boardFile').click();
+$('boardFile').onchange=async event=>{
+  const input=event.target;
+  if(!input.files[0])return;
+  const status=$('boardImportStatus');
+  try{
+    const imported=readImportedBoards(JSON.parse(await input.files[0].text()));
+    const labels=boardDefs.filter(d=>Object.hasOwn(imported,d.id)).map(d=>d.label).join('、');
+    if(!confirm('匯入會取代以下工作台的分組：'+labels+'。繼續？'))return;
+    state.boards={...state.boards,...imported};
+    save();
+    if(currentDef()&&activeTab!=='admin')renderBoard();
+    status.textContent='已匯入：'+labels;
+  }catch(error){
+    status.textContent='匯入失敗：'+error.message;
+  }finally{input.value=''}
+};
 function currentDef(){return boardDefs.find(d=>d.id===(activeTab==='admin'?$('adminBoard').value:activeTab))}
 function bp(d){return peopleAll.filter(p=>d.people==='all'||p.role==='Fellow')}
 function displayName(p){return (state.profiles[p.n]?.fullName??p.n)||displayEnglish(p)||p.n}
